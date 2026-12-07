@@ -1,0 +1,8 @@
+# Path assets in static/ are compiled into the program byte-for-byte and must match the copy
+# inside LemLib.a, so git must never change their line endings (CRLF breaks the link step).
+static/** -text
+static.lib/** -text
+
+# compiled libraries / images
+*.a binary
+*.png binary
