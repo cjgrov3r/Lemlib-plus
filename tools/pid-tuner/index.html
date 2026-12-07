@@ -1,0 +1,305 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>PID Tuner &amp; Path Planner · LemLib</title>
+<style>
+  :root {
+    --bg: #0e1116; --panel: #161b22; --panel2: #1c222b; --line: #2a313c; --text: #e6edf3; --muted: #8b949e;
+    --accent: #58a6ff; --good: #3fb950; --over: #f85149; --under: #d29922; --osc: #bc8cff; --chain: #8b949e;
+    --mono: ui-monospace, "Cascadia Code", Consolas, monospace;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text);
+    font: 14px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; }
+  button, select, input { font: inherit; color: inherit; }
+  button { background: var(--panel2); border: 1px solid var(--line); border-radius: 6px; padding: 5px 11px; cursor: pointer; }
+  button:hover:not(:disabled) { border-color: #44505f; }
+  button:disabled { opacity: .45; cursor: default; }
+  button.primary { background: #1f6feb; border-color: #1f6feb; }
+  select, input[type=number] { background: var(--panel2); border: 1px solid var(--line); border-radius: 6px; padding: 4px 6px; }
+  input[type=number] { width: 70px; }
+
+  header { display: flex; align-items: center; gap: 10px; padding: 10px 16px; border-bottom: 1px solid var(--line);
+    background: var(--panel); flex-wrap: wrap; }
+  header h1 { font-size: 16px; margin: 0 12px 0 0; font-weight: 600; }
+  header .sep { width: 1px; height: 22px; background: var(--line); }
+  #status { color: var(--muted); font-size: 12.5px; flex: 1; min-width: 200px; text-align: right;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  #status.live::before { content: "●"; color: var(--over); margin-right: 6px; animation: blink 1.2s infinite; }
+  @keyframes blink { 50% { opacity: .2; } }
+
+  main { display: grid; grid-template-columns: minmax(360px, 1fr) 10px var(--rightW, 430px); gap: 0; padding: 10px;
+    height: calc(100% - 53px); }
+  .splitter { cursor: col-resize; position: relative; }
+  .splitter::after { content: ""; position: absolute; left: 4px; top: 0; bottom: 0; width: 2px; border-radius: 2px; background: transparent; transition: background .15s; }
+  .splitter:hover::after, .splitter.drag::after { background: #1f6feb; }
+  .grip { flex: none; height: 9px; cursor: row-resize; position: relative; border-radius: 0 0 10px 10px; }
+  .grip::after { content: ""; position: absolute; left: 50%; top: 3px; width: 36px; height: 3px; margin-left: -18px; border-radius: 2px; background: #3a4350; }
+  .grip:hover::after, .grip.drag::after { background: #1f6feb; }
+  .right .card { display: flex; flex-direction: column; flex: none; min-height: 0; }
+  .right .card > h2 { flex: none; }
+  .right .card > .cardScroll { flex: 1; min-height: 0; overflow: auto; }
+  .right .card.sized > .cardScroll { flex: 1 1 0; }
+  body.resizing, body.resizing * { user-select: none !important; }
+  .col { display: flex; flex-direction: column; gap: 10px; min-height: 0; min-width: 0; }
+  .right { overflow-y: auto; padding-right: 4px; }
+  .tabs { display: flex; background: var(--panel2); border: 1px solid var(--line); border-radius: 8px; padding: 2px; }
+  .tabs button { border: 0; background: transparent; padding: 4px 14px; border-radius: 6px; color: var(--muted); }
+  .tabs button.on { background: #1f6feb; color: #fff; }
+  body.mode-plan .analyze-only, body:not(.mode-plan) .plan-only { display: none !important; }
+  .muted { color: var(--muted); }
+  .mono { font-family: var(--mono); font-size: 12px; }
+  .syncBar { display: flex; align-items: center; gap: 6px; margin-bottom: 10px; padding: 7px 8px 7px 10px; background: var(--panel2);
+    border: 1px solid var(--line); border-radius: 8px; }
+  .syncText { flex: 1; font-size: 12.5px; min-width: 0; }
+  .sync-ok { color: var(--good); } .sync-dirty { color: var(--under); } .sync-bad { color: var(--over); }
+  .syncText code { font-family: var(--mono); font-size: 12px; }
+  .planBar { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
+  .planBar input[type=text] { flex: 1; min-width: 120px; background: var(--panel2); border: 1px solid var(--line); border-radius: 6px; padding: 4px 8px; }
+  .addBar { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 10px; }
+  .addBar button { font-size: 12.5px; padding: 3px 9px; }
+  .addBar .lbl { color: var(--muted); font-size: 12px; align-self: center; margin-right: 2px; }
+  .planOpts { display: flex; flex-wrap: wrap; gap: 6px 16px; align-items: center; margin-top: 10px; font-size: 13px; color: var(--muted); }
+  .planOpts label { display: flex; align-items: center; gap: 6px; }
+  #planStats { display: flex; gap: 14px; flex-wrap: wrap; font-size: 12.5px; color: var(--muted); margin-top: 10px; }
+  #planStats b { color: var(--text); font-weight: 600; }
+  #planSteps { }
+  .pstep { border-top: 1px solid var(--line); }
+  .pstep.sel { background: #172233; }
+  .prow { display: flex; align-items: center; gap: 8px; padding: 6px 12px; cursor: pointer; font-size: 13px; }
+  .prow:hover { background: #1a2029; }
+  .pnum { width: 22px; height: 22px; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center; font-size: 11.5px;
+    font-weight: 700; background: var(--c); color: #0b0e13; flex: none; }
+  .ptext { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .ib { padding: 0 7px; font-size: 12px; background: transparent; border-color: transparent; color: var(--muted); }
+  .ib:hover { color: var(--text); }
+  .peditor { padding: 4px 14px 12px 42px; }
+  .pgrid { display: grid; grid-template-columns: 1fr 1fr; gap: 5px 16px; }
+  .pgrid label, .pcomment { display: flex; justify-content: space-between; align-items: center; gap: 8px; font-size: 12.5px; }
+  .pgrid label small { color: var(--muted); margin-left: 4px; }
+  .pgrid input[type=number] { width: 78px; }
+  .pcomment { margin-top: 8px; }
+  .pcomment input { flex: 1; background: var(--panel2); border: 1px solid var(--line); border-radius: 6px; padding: 4px 8px; }
+  .peditor textarea { width: 100%; margin-top: 8px; background: #0b0e13; border: 1px solid var(--line); border-radius: 6px; color: var(--text);
+    font: 12px var(--mono); padding: 6px 8px; resize: vertical; }
+  .peditor .hint { margin-top: 6px; }
+  .card { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; }
+  .card > h2 { font-size: 13px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); margin: 0;
+    padding: 10px 14px; border-bottom: 1px solid var(--line); display: flex; align-items: center; gap: 8px; font-weight: 600; }
+  .card > h2 .grow { flex: 1; }
+  .body { padding: 12px 14px; }
+
+  #fieldCard { flex: 1; display: flex; flex-direction: column; min-height: 0; }
+  #fieldWrap { flex: 1; position: relative; min-height: 300px; }
+  #fieldCard { min-width: 0; }
+  #field { position: absolute; inset: 0; width: 100%; height: 100%; cursor: grab; }
+  #field.drag { cursor: grabbing; }
+  .legend { position: absolute; left: 10px; top: 10px; background: rgba(14,17,22,.85); border: 1px solid var(--line);
+    border-radius: 8px; padding: 6px 9px; font-size: 12px; display: flex; flex-direction: column; gap: 2px; pointer-events: none; }
+  .legend span::before { content: ""; display: inline-block; width: 14px; height: 3px; border-radius: 2px; margin-right: 6px;
+    vertical-align: middle; background: var(--c); }
+  #field.placing { cursor: move; }
+  h4.subhead { margin: 14px 0 0; font-size: 12px; text-transform: uppercase; letter-spacing: .05em; color: var(--muted); font-weight: 600; }
+  h4.subhead span { text-transform: none; letter-spacing: 0; font-weight: 400; }
+  .mapTools { position: absolute; right: 10px; top: 10px; display: flex; gap: 6px; }
+  .mapCheck { display: flex; align-items: center; gap: 5px; background: rgba(22,27,34,.9); border: 1px solid var(--line); border-radius: 6px; padding: 0 9px; font-size: 12.5px; }
+  .mapTools button { background: rgba(22,27,34,.9); font-size: 12.5px; }
+  .play { display: flex; align-items: center; gap: 10px; padding: 9px 14px; border-top: 1px solid var(--line); }
+  .play input[type=range] { flex: 1; accent-color: var(--accent); }
+  .play .t { font-family: var(--mono); font-size: 12.5px; color: var(--muted); min-width: 230px; text-align: right; }
+
+  details.settings > summary { cursor: pointer; padding: 10px 14px; color: var(--muted); font-size: 13px; text-transform: uppercase;
+    letter-spacing: .06em; font-weight: 600; list-style: none; }
+  details.settings > summary::before { content: "▸ "; }
+  details.settings[open] > summary::before { content: "▾ "; }
+  .settingsGrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 12px 22px; padding: 0 14px 14px; }
+  .settingsGrid fieldset { border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; margin: 0; }
+  .settingsGrid legend { color: var(--muted); font-size: 12px; padding: 0 4px; }
+  .settingsGrid label { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin: 3px 0; font-size: 13px; }
+  .hint { color: var(--muted); font-size: 12px; margin: 4px 0 0; }
+
+  .chips { display: flex; flex-wrap: wrap; gap: 6px; }
+  .chip { font-size: 11.5px; font-weight: 600; padding: 2px 8px; border-radius: 999px; border: 1px solid currentColor;
+    letter-spacing: .02em; white-space: nowrap; }
+  .v-GOOD { color: var(--good); } .v-OVERSHOOT { color: var(--over); } .v-UNDERSHOOT { color: var(--under); }
+  .v-OSCILLATING { color: var(--osc); } .v-CHAINED, .v-NO, .v-TOO { color: var(--chain); }
+  .tag { color: var(--muted); }
+
+  .summaryRow { display: flex; gap: 10px; flex-wrap: wrap; }
+  .stat { background: var(--panel2); border: 1px solid var(--line); border-radius: 8px; padding: 7px 10px; flex: 1; min-width: 92px; }
+  .stat b { display: block; font-size: 18px; font-weight: 600; }
+  .stat small { color: var(--muted); font-size: 11.5px; }
+
+  .rec { border: 1px solid var(--line); border-radius: 8px; margin-bottom: 10px; overflow: hidden; }
+  .rec h3 { margin: 0; font-size: 14px; padding: 8px 10px; background: var(--panel2); display: flex; gap: 8px; align-items: center; }
+  .rec ul { margin: 8px 0; padding: 0 12px 0 28px; }
+  .rec li { margin: 3px 0; }
+  .rec .opt { color: var(--muted); font-size: 12.5px; padding: 0 12px 8px; }
+  table.gains { width: 100%; border-collapse: collapse; font-family: var(--mono); font-size: 12.5px; }
+  table.gains td, table.gains th { padding: 3px 10px; border-top: 1px solid var(--line); text-align: right; }
+  table.gains th { color: var(--muted); font-weight: 500; text-align: left; font-family: system-ui, sans-serif; }
+  table.gains tr.changed td:last-child { color: #7ee787; font-weight: 600; }
+  pre.code { background: #0b0e13; border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; margin: 0;
+    font: 12px/1.5 var(--mono); overflow-x: auto; white-space: pre; }
+  pre.code .chg { color: #7ee787; }
+  pre.code .cm { color: #6e7681; }
+
+  table.motions { width: 100%; border-collapse: collapse; font-size: 12.5px; }
+  table.motions th { text-align: left; color: var(--muted); font-weight: 500; padding: 6px 8px; position: sticky; top: 0; background: var(--panel); }
+  table.motions td { padding: 6px 8px; border-top: 1px solid var(--line); white-space: nowrap; }
+  table.motions td.num:nth-child(5) { white-space: normal; min-width: 120px; }
+  table.motions td.num { font-family: var(--mono); text-align: right; }
+  table.motions tbody tr { cursor: pointer; }
+  table.motions tbody tr:hover { background: #1a2029; }
+  table.motions tbody tr.sel { background: #1c2a3d; }
+  .tableWrap { overflow-y: visible; }
+
+  #chart { width: 100%; height: 220px; display: block; }
+  .metrics { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-top: 10px; }
+  .metrics div { background: var(--panel2); border-radius: 6px; padding: 6px 8px; }
+  .metrics small { display: block; color: var(--muted); font-size: 11px; }
+  .metrics b { font-family: var(--mono); font-weight: 500; font-size: 13px; }
+  .empty { color: var(--muted); padding: 18px 14px; text-align: center; }
+  .note { background: #2a2111; border: 1px solid #5a4317; color: #e3c27a; border-radius: 8px; padding: 8px 10px; font-size: 12.5px; margin-bottom: 10px; }
+  kbd { font-family: var(--mono); background: var(--panel2); border: 1px solid var(--line); border-radius: 4px; padding: 0 4px; font-size: 12px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>PID Tuner</h1>
+  <div class="tabs"><button data-mode="analyze" class="on" title="Analyze a run (P toggles)">Analyze</button><button data-mode="plan" title="Plan a path and generate auton code (P toggles)">Plan</button></div>
+  <span class="sep"></span>
+  <button id="btnLive" class="primary" title="Runs `pros terminal` and streams the robot's PID log">Connect live</button>
+  <button id="btnStop" disabled>Stop</button>
+  <span class="sep"></span>
+  <button id="btnOpen">Open log…</button>
+  <input id="fileInput" type="file" accept=".log,.txt" hidden>
+  <select id="sessions" title="Sessions saved by the live connection"><option value="">Saved sessions…</option></select>
+  <button id="btnDemo" title="Simulated robot using the gains in Settings">Demo data</button>
+  <span class="sep"></span>
+  <label style="font-size:13px;color:var(--muted)">Run <select id="runSel"></select></label>
+  <div id="status">No data loaded</div>
+</header>
+
+<main>
+  <div class="col">
+    <section class="card" id="fieldCard">
+      <div id="fieldWrap">
+        <canvas id="field"></canvas>
+        <div class="legend analyze-only">
+          <span style="--c:var(--good)">Good</span>
+          <span style="--c:var(--over)">Overshoot</span>
+          <span style="--c:var(--under)">Undershoot</span>
+          <span style="--c:var(--osc)">Oscillating</span>
+          <span style="--c:#9aa4b2">Between motions</span>
+        </div>
+        <div class="mapTools">
+          <select id="bgSel" title="Field background">
+            <option value="drawn">Override field</option>
+            <option value="diagram">VEX diagram</option>
+            <option value="grid">Plain grid</option>
+          </select>
+          <button id="btnPlace" title="Drag the robot to where it started on the field (S)">Set start</button>
+          <label class="plan-only mapCheck"><input type="checkbox" id="planOverlay" checked> show run</label>
+          <button id="btnZoomMotion" class="analyze-only" title="Zoom to the selected motion (Z)">Zoom to motion</button>
+          <button id="btnZoomField" title="Show the whole field (F)">Whole field</button>
+        </div>
+      </div>
+      <div class="play plan-only">
+        <button id="btnPlanPlay" style="width:92px;white-space:nowrap">▶ Play</button>
+        <button id="btnPlanRestart" title="Back to the start">⏮</button>
+        <input id="planScrub" type="range" min="0" max="1" step="1" value="0">
+        <select id="planSpeed" title="Playback speed"><option value="0.5">0.5×</option><option value="1" selected>1×</option><option value="2">2×</option><option value="4">4×</option></select>
+        <span class="t" id="planTime" style="min-width:260px">—</span>
+      </div>
+      <div class="play analyze-only">
+        <button id="btnPlay" style="width:92px;white-space:nowrap">▶ Play</button>
+        <input id="scrub" type="range" min="0" max="1" step="1" value="0">
+        <span class="t" id="timeLbl">—</span>
+      </div>
+    </section>
+
+    <details class="card settings" id="settings">
+      <summary>Settings — start pose, accuracy target, current gains</summary>
+      <div class="settingsGrid">
+        <fieldset>
+          <legend>Robot start pose on the field</legend>
+          <label>X (in, 0 = centre) <input type="number" id="startX" value="0" step="1"></label>
+          <label>Y (in, 0 = centre) <input type="number" id="startY" value="0" step="1"></label>
+          <label>Heading (°, 0 = up) <input type="number" id="startH" value="0" step="5"></label>
+          <p class="hint">Where your auton's (0, 0) is on the field. Easiest: click <b>Set start</b> on the map and drag the robot there. Remembered between sessions.</p>
+          <button id="btnResetStart" style="margin-top:6px">Reset to field centre</button>
+        </fieldset>
+        <fieldset>
+          <legend>Accuracy target (what counts as "on target")</legend>
+          <label>Drive (inches) <input type="number" id="tolLin" value="0.5" step="0.1" min="0.05"></label>
+          <label>Turn (degrees) <input type="number" id="tolAng" value="1" step="0.5" min="0.1"></label>
+          <legend style="margin-top:8px">Robot footprint</legend>
+          <label>Width (in) <input type="number" id="robotW" value="14" step="0.5"></label>
+          <label>Length (in) <input type="number" id="robotL" value="15" step="0.5"></label>
+          <label>Track width (in) <input type="number" id="trackW" value="10" step="0.5"></label>
+        </fieldset>
+        <fieldset id="gainsBox">
+          <legend>Current gains <span id="gainsSrc"></span></legend>
+          <div id="gainsInputs"></div>
+        </fieldset>
+      </div>
+    </details>
+  </div>
+
+  <div class="splitter" id="splitter" title="Drag to resize · double-click to reset"></div>
+  <div class="col right">
+    <section class="card plan-only">
+      <h2>Auton from main.cpp</h2>
+      <div class="body">
+        <div class="syncBar">
+          <div id="planSync" class="syncText"></div>
+          <button id="btnPlanReload" title="Read autonomous() from src/main.cpp again">Reload</button>
+        </div>
+        <div id="planStats"></div>
+      </div>
+      <div id="planSteps"></div>
+      <p class="hint" style="padding:8px 14px 12px;margin:0">Read-only view of your <kbd>autonomous()</kbd>: edit src/main.cpp in VS Code and this updates when you save. Click a step (or a waypoint on the map) to jump to it · ↑/↓ step through · Space plays. Dashed path = driving backwards. Times are rough estimates.</p>
+    </section>
+
+    <section class="card plan-only">
+      <h2>autonomous() source</h2>
+      <div class="body">
+        <pre class="code" id="planCode"></pre>
+      </div>
+    </section>
+
+    <section class="card analyze-only">
+      <h2>Run summary</h2>
+      <div class="body" id="summary"><div class="empty">Load a log, connect live, or try the demo data.</div></div>
+    </section>
+
+    <section class="card analyze-only">
+      <h2>Recommended settings <span class="grow"></span><button id="btnCopy" disabled>Copy code</button></h2>
+      <div class="body" id="recs"><div class="empty">Recommendations appear once there are drive or turn motions to analyse.</div></div>
+    </section>
+
+    <section class="card analyze-only">
+      <h2>Motions <span class="grow"></span><span style="text-transform:none;letter-spacing:0;font-weight:400">click a row or the path</span>
+        <button id="btnCSV" title="Download every motion's offset from its target">Export CSV</button></h2>
+      <div class="tableWrap"><table class="motions"><thead><tr>
+        <th>#</th><th>Motion</th><th>Result</th><th style="text-align:right">Overshoot</th><th style="text-align:right">Final offset</th><th style="text-align:right">Time</th>
+      </tr></thead><tbody id="motionRows"></tbody></table></div>
+    </section>
+
+    <section class="card analyze-only">
+      <h2 id="detailTitle">Motion detail</h2>
+      <div class="body" id="detail"><div class="empty">Select a motion to see its error over time.</div></div>
+    </section>
+  </div>
+</main>
+
+<script src="analysis.js"></script>
+<script src="field.js"></script>
+<script src="demo.js"></script>
+<script src="planner.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
