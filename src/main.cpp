@@ -2,6 +2,7 @@
 #include "lemlib/api.hpp" // IWYU pragma: keep
 #include "imuChassis.hpp"
 #include "lift.hpp"
+#include "distanceReset.hpp"
 
 // controller
 pros::Controller controller(pros::E_CONTROLLER_MASTER);
@@ -15,6 +16,11 @@ pros::MotorGroup rightMotors({6, -9, 7}, pros::MotorGearset::blue); // right mot
 // CHANGE these ports / gearset to match your robot.
 // last number = multiplier (motor degrees per inch of lift height) - tune this on the robot
 Lift lift(1, -2, pros::MotorGears::green, 50);
+
+// pistons (solenoids plugged into the brain's 3-wire ports)
+// CHANGE 'A' / 'B' to the 3-wire ports your solenoids are plugged into
+pros::adi::DigitalOut pistonA('A');    // toggled with the A button
+pros::adi::DigitalOut pistonDown('B'); // toggled with the down arrow
 
 // Inertial Sensor on port 10
 pros::Imu imu(10);
@@ -86,6 +92,32 @@ lemlib::ExpoDriveCurve steerCurve(3, // joystick deadband out of 127
 // ImuChassis = LemLib chassis whose turnToHeading/swingToHeading read only the IMU
 ImuChassis chassis(drivetrain, linearController, angularController, sensors, &throttleCurve, &steerCurve);
 
+// distance sensors used to correct odometry against the walls
+// DistSensor name(port, x offset, y offset, facing)
+//   x offset: inches right of the tracking centre (left = negative)
+//   y offset: inches forward of the tracking centre (back = negative)
+//   facing:   0 = forward, 90 = right, 180 = back, 270 = left
+// CHANGE the ports / offsets to match your robot. Add or remove sensors as needed.
+DistSensor leftDist(12, -6.0, 0.0, 270);
+DistSensor backDist(13, 0.0, -7.0, 180);
+
+// distReset(chassis, {every sensor}, start X, start Y, start heading)
+// start X / Y / heading = where the robot starts ON THE FIELD: copy them from the PID tuner's "Set start"
+// (X / Y in inches from the field centre, heading 0 = facing up the map). This is NOT a new zero:
+// your auton coordinates still have (0,0) where the robot starts.
+DistanceReset distReset(chassis, {&leftDist, &backDist}, 0, 0, 0);
+
+/**
+ * Fix the robot's x / y using both distance sensors.
+ * Call it after a motion, with the robot within 10 degrees of square to the wall(s).
+ * Waits for the motion to finish, reads the sensors, and corrects the position (heading is not touched).
+ * Returns true if at least one sensor corrected the position.
+ */
+bool wallReset() {
+    distReset.setMaxAngle(10); // only trust sensors within 10 degrees of square to the wall
+    return distReset.reset() > 0;
+}
+
 /**
  * Runs initialization code. This occurs as soon as the program is started.
  *
@@ -143,6 +175,9 @@ ASSET(example_txt); // '.' replaced with "_" to make c++ happy
 void autonomous() {
     // stream PID telemetry to the PID tuner (tools/pid-tuner). Use 20 over USB, 50 over wireless.
     chassis.startPidLog(20);
+    // EXAMPLE: fix x / y against the walls after a motion (waits for the motion to finish first)
+    // distReset.reset();             // use every distance sensor that can see a wall
+    // distReset.reset({&leftDist});  // use only the left sensor
     // EXAMPLE: raise the lift to 12 inches at speed 100/127 (waits until it gets there)
     // lift.moveTo(12, 100);
     // raise to 6 inches at speed 80 WITHOUT waiting, so the robot can drive at the same time
@@ -182,8 +217,22 @@ void autonomous() {
  */
 void opcontrol() {
     // controller
+    // piston states (false = retracted, true = extended)
+    bool pistonAOn = false;
+    bool pistonDownOn = false;
     // loop to continuously update motors
     while (true) {
+        // A toggles piston A: press once to extend, press again to retract
+        if (controller.get_digital_new_press(pros::E_CONTROLLER_DIGITAL_A)) {
+            pistonAOn = !pistonAOn;
+            pistonA.set_value(pistonAOn);
+        }
+        // down arrow toggles the second piston the same way
+        if (controller.get_digital_new_press(pros::E_CONTROLLER_DIGITAL_DOWN)) {
+            pistonDownOn = !pistonDownOn;
+            pistonDown.set_value(pistonDownOn);
+        }
+
         // get joystick positions
         int leftY = controller.get_analog(pros::E_CONTROLLER_ANALOG_LEFT_Y);
         int rightX = controller.get_analog(pros::E_CONTROLLER_ANALOG_RIGHT_X);
